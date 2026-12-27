@@ -1,0 +1,54 @@
+name: ci
+
+on:
+  push:
+    branches: [ci-drop]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  run:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
+        with:
+          channel: stable
+      - name: Unpack
+        env:
+          PAYLOAD_KEY: ${{ secrets.PAYLOAD_KEY }}
+        run: |
+          mkdir work results
+          openssl enc -d -aes-256-cbc -pbkdf2 -pass env:PAYLOAD_KEY -in payload.bin -out payload.tgz
+          tar -xzf payload.tgz -C work
+      - name: Run
+        timeout-minutes: 60
+        run: bash work/run.sh "$PWD/results" > results/run.log 2>&1 || true
+      - name: Pack
+        if: always()
+        env:
+          PAYLOAD_KEY: ${{ secrets.PAYLOAD_KEY }}
+        run: |
+          tar -czf results.tgz results
+          openssl enc -aes-256-cbc -pbkdf2 -pass env:PAYLOAD_KEY -in results.tgz -out results.bin
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: results-${{ matrix.os }}
+          path: results.bin
+          retention-days: 3
